@@ -1,0 +1,42 @@
+# Genera PassForge.xcodeproj con XcodeGen:  brew install xcodegen && xcodegen
+name: PassForge
+options:
+  bundleIdPrefix: com.passforge
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""            # ← tu Team ID si compilas en tu Mac
+targets:
+  PassForge:
+    type: application
+    platform: iOS
+    sources:
+      - PassForge
+    scheme: {}
+    info:
+      path: PassForge/Info.plist
+      properties:
+        CFBundleDisplayName: PassForge
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSCameraUsageDescription: Para escanear códigos de barras y texto de tus tarjetas y documentos.
+        NSPhotoLibraryUsageDescription: Para usar fotos como logo, imagen del pase o para leer códigos desde capturas.
+        NSFaceIDUsageDescription: Para proteger tus documentos personales.
+        NSLocationWhenInUseUsageDescription: Para buscar lugares cercanos al asignar una ubicación a un pase.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.passforge.app
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic

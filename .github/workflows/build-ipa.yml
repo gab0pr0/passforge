@@ -1,0 +1,82 @@
+name: Compilar IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - name: Prueba de firma de pases (Security.framework real)
+        run: |
+          security create-keychain -p ci ci.keychain
+          security unlock-keychain -p ci ci.keychain
+          security list-keychains -d user -s ci.keychain login.keychain
+          security default-keychain -s ci.keychain
+          bash tests/macos/run.sh
+
+      - name: Certificado intermedio de Apple (WWDR G4) dentro de la app
+        run: |
+          mkdir -p ios/PassForge/Resources
+          curl -fsSL -o ios/PassForge/Resources/AppleWWDRCAG4.cer https://www.apple.com/certificateauthority/AppleWWDRCAG4.cer
+          openssl x509 -inform der -in ios/PassForge/Resources/AppleWWDRCAG4.cer -noout -subject -enddate
+
+      - name: Generar proyecto Xcode
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen
+
+      - name: Compilar (sin firmar)
+        run: |
+          cd ios
+          set -o pipefail
+          xcodebuild -project PassForge.xcodeproj -scheme PassForge -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|warning: .*PassForge|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Release-iphoneos/PassForge.app
+
+      - name: Empaquetar .ipa
+        run: |
+          cd ios
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/PassForge.app Payload/
+          zip -qry PassForge.ipa Payload
+          ls -lh PassForge.ipa
+          plutil -p Payload/PassForge.app/Info.plist | grep -E "CFBundleIdentifier|CFBundleShortVersionString|MinimumOSVersion|CFBundleIconName"
+          test -f Payload/PassForge.app/AppleWWDRCAG4.cer
+
+      - name: Log de compilación
+        if: failure()
+        run: grep -E "error:" -A3 ios/build.log | head -150 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PassForge
+          path: |
+            ios/PassForge.ipa
+            ios/build.log
+          if-no-files-found: ignore
+
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v1.0-build${{ github.run_number }}" ios/PassForge.ipa \
+            --title "PassForge 1.0 (build ${{ github.run_number }})" \
+            --notes "IPA sin firmar. Fírmala con tu certificado (Sideloadly, ESign, AltStore, Xcode…) antes de instalarla."
