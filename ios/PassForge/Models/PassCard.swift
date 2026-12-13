@@ -138,7 +138,7 @@ enum PassImageSlot: String, CaseIterable, Identifiable {
     /// Tamaño en puntos (@1x) recomendado por Apple.
     var pointSize: CGSize {
         switch self {
-        case .icon: CGSize(width: 29, height: 29)
+        case .icon: CGSize(width: 38, height: 38)   // Apple Pass Builder: icon 38 × 38 pt
         case .logo: CGSize(width: 160, height: 50)
         case .strip: CGSize(width: 375, height: 123)
         case .thumbnail: CGSize(width: 90, height: 90)
@@ -210,6 +210,14 @@ final class PassCard {
     @Attribute(.externalStorage) var footerImage: Data?
     @Attribute(.externalStorage) var lastPkpass: Data?
 
+    // Documento fotografiado (póster). Todo se guarda sólo en este iPhone.
+    var documentKindRaw: String = ""            // vacío = pase normal (con campos)
+    var documentQuadData: Data = Data()         // esquinas elegidas sobre la foto original
+    var documentRotation: Int = 0               // cuartos de vuelta aplicados tras enderezar
+    @Attribute(.externalStorage) var documentSource: Data?    // foto original (para reajustar esquinas)
+    @Attribute(.externalStorage) var documentImage: Data?     // documento recortado y enderezado
+    @Attribute(.externalStorage) var posterPreview: Data?     // póster tal como irá a Wallet (vista previa)
+
     init() {}
 
     // MARK: Computed
@@ -235,6 +243,16 @@ final class PassCard {
         set { fieldsData = (try? JSONEncoder().encode(newValue)) ?? Data() }
     }
     func fields(in section: FieldSection) -> [PassField] { fields.filter { $0.section == section } }
+
+    var isDocument: Bool { !documentKindRaw.isEmpty }
+    var documentKind: DocumentKind? {
+        get { DocumentKind(rawValue: documentKindRaw) }
+        set { documentKindRaw = newValue?.rawValue ?? "" }
+    }
+    var documentQuad: Quad? {
+        get { try? JSONDecoder().decode(Quad.self, from: documentQuadData) }
+        set { documentQuadData = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
 
     var displayTitle: String {
         if !title.isEmpty { return title }
@@ -281,6 +299,8 @@ final class PassCard {
         c.latitude = latitude; c.longitude = longitude; c.locationName = locationName; c.locationText = locationText
         c.sharingProhibited = sharingProhibited; c.isPrivate = isPrivate; c.notes = notes
         for slot in PassImageSlot.allCases { c.setImage(image(slot), for: slot) }
+        c.documentKindRaw = documentKindRaw; c.documentQuadData = documentQuadData; c.documentRotation = documentRotation
+        c.documentSource = documentSource; c.documentImage = documentImage; c.posterPreview = posterPreview
         return c
     }
 }

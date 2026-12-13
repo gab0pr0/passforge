@@ -21,13 +21,13 @@ jobs:
           sudo xcode-select -s "$XC"
           xcodebuild -version
 
-      - name: Prueba de firma de pases (Security.framework real)
+      - name: Pruebas con frameworks reales de Apple (firma, CSR, recorte de documento, póster)
         run: |
           security create-keychain -p ci ci.keychain
           security unlock-keychain -p ci ci.keychain
           security list-keychains -d user -s ci.keychain login.keychain
           security default-keychain -s ci.keychain
-          bash tests/macos/run.sh
+          OUT="$PWD/test-output" bash tests/macos/run.sh
 
       - name: Certificado intermedio de Apple (WWDR G4) dentro de la app
         run: |
@@ -71,12 +71,15 @@ jobs:
           path: |
             ios/PassForge.ipa
             ios/build.log
+            test-output/*.png
           if-no-files-found: ignore
 
       - name: Publicar release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.0-build${{ github.run_number }}" ios/PassForge.ipa \
-            --title "PassForge 1.0 (build ${{ github.run_number }})" \
+          cp test-output/2-artwork@3x.png vista-previa-poster.png
+          cp test-output/1-documento-recortado.png prueba-documento-recortado.png
+          gh release create "v1.1-build${{ github.run_number }}" ios/PassForge.ipa vista-previa-poster.png prueba-documento-recortado.png \
+            --title "PassForge 1.1 (build ${{ github.run_number }})" \
             --notes "IPA sin firmar. Fírmala con tu certificado (Sideloadly, ESign, AltStore, Xcode…) antes de instalarla."

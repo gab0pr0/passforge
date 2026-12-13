@@ -113,10 +113,15 @@ struct SettingsView: View {
                         LocalSignerStore.remove(); certInfo = nil
                     }
                 } else {
+                    NavigationLink {
+                        CertificateGuideView { info in certInfo = info }
+                    } label: {
+                        Label("No tengo Mac: obtener el certificado desde el iPhone", systemImage: "iphone.gen3").bold()
+                    }
                     Button {
                         importing = true
                     } label: {
-                        Label("Importar certificado de pases (.p12)", systemImage: "key.fill").bold()
+                        Label("Tengo un archivo .p12", systemImage: "key.fill")
                     }
                 }
             } else {
@@ -173,3 +178,109 @@ struct SettingsView: View {
         status = await SignerClient.health()
     }
 }
+
+// MARK: - Certificado de pases sin Mac
+
+/// Guía paso a paso: la clave privada se crea y se queda en este iPhone; a Apple sólo se sube la solicitud (CSR).
+struct CertificateGuideView: View {
+    let onInstalled: (CertificateInfo) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var csrURL: URL?
+    @State private var importing = false
+    @State private var working = false
+    @State private var error: String?
+    @State private var hasKey = PassKeyStore.existingKey() != nil
+
+    var body: some View {
+        List {
+            Section {
+                step(1, "Inscríbete en Apple Developer Program",
+                     "Cuesta 99 USD al año. También puedes inscribirte desde la app «Apple Developer».")
+                Link("Abrir la inscripción", destination: URL(string: "https://developer.apple.com/programs/enroll/")!)
+            }
+            Section {
+                step(2, "Crea un Pass Type ID",
+                     "En Certificates, IDs & Profiles → Identifiers → + → Pass Type IDs. Ejemplo: pass.com.tunombre.passforge")
+                Link("Abrir Identifiers", destination: URL(string: "https://developer.apple.com/account/resources/identifiers/list/passTypeId")!)
+            }
+            Section {
+                step(3, "Crea la solicitud de certificado (CSR)",
+                     "Se genera aquí. Tu clave privada se guarda en el Llavero de este iPhone y nunca sale de él. Guarda el archivo en «Archivos».")
+                Button {
+                    makeCSR()
+                } label: {
+                    Label(hasKey ? "Guardar la solicitud (CSR) otra vez" : "Crear solicitud (CSR)", systemImage: "doc.badge.plus")
+                }
+            }
+            Section {
+                step(4, "Pide el certificado a Apple",
+                     "Abre tu Pass Type ID → Create Certificate → sube el archivo PassForge.certSigningRequest → Download. Se guardará pass.cer en «Archivos».")
+                Link("Abrir Identifiers", destination: URL(string: "https://developer.apple.com/account/resources/identifiers/list/passTypeId")!)
+            }
+            Section {
+                step(5, "Importa el certificado", "Elige el archivo pass.cer que descargaste.")
+                Button {
+                    importing = true
+                } label: {
+                    if working { ProgressView() } else { Label("Importar certificado (.cer)", systemImage: "square.and.arrow.down") }
+                }
+                .disabled(!hasKey || working)
+            } footer: {
+                if !hasKey { Text("Primero crea la solicitud (paso 3): el certificado sólo funciona con la clave creada en este iPhone.") }
+            }
+        }
+        .navigationTitle("Certificado de pases")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: Binding(get: { csrURL.map(CSRFile.init) }, set: { if $0 == nil { csrURL = nil } })) { item in
+            ShareSheet(items: [item.url]).presentationDetents([.medium, .large])
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.x509Certificate, .data]) { result in
+            guard case .success(let url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else { error = "No se pudo leer el archivo."; return }
+            Task { await install(data) }
+        }
+        .alert("No se pudo completar", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(error ?? "") }
+    }
+
+    private func step(_ n: Int, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text("\(n)").font(.headline).foregroundStyle(.white)
+                .frame(width: 28, height: 28).background(Color.accentColor, in: Circle())
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func makeCSR() {
+        do {
+            let pem = try LocalSignerStore.makeCertificateSigningRequest()
+            let url = FileManager.default.temporaryDirectory.appending(path: "PassForge.certSigningRequest")
+            try pem.write(to: url, options: .atomic)
+            hasKey = true
+            csrURL = url
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func install(_ data: Data) async {
+        working = true; defer { working = false }
+        do {
+            let info = try await LocalSignerStore.install(certificate: data)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            onInstalled(info)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct CSRFile: Identifiable { let url: URL; var id: URL { url } }

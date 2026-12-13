@@ -8,3 +8,4 @@ ios/Payload/
 ios/PassForge/Resources/
 *.ipa
 .DS_Store
+test-output/

@@ -30,6 +30,7 @@ struct SignerClient {
     typealias Request = PassPayload
 
     static func makeRequest(for card: PassCard) -> Request {
+        if card.isDocument { return documentRequest(for: card) }
         var grouped: [String: [Request.Field]] = [:]
         for section in FieldSection.allCases {
             grouped[section.rawValue] = card.fields(in: section).prefix(section.limit)
@@ -79,23 +80,59 @@ struct SignerClient {
             locations: locations, sharingProhibited: card.sharingProhibited, images: images)
     }
 
-    /// Envía el diseño al servidor y devuelve el pase firmado.
-    static func sign(_ request: Request) async throws -> (PKPass, Data) {
-        guard SignerSettings.isConfigured,
-              let url = URL(string: SignerSettings.baseURL)?.appending(path: "v1/passes") else { throw SignerError.notConfigured }
-        var req = URLRequest(url: url, timeoutInterval: 60)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(SignerSettings.apiKey, forHTTPHeaderField: "x-api-key")
-        req.httpBody = try JSONEncoder().encode(request)
+    /// Documento fotografiado → póster de iOS 27 (posterGeneric) con la foto como artwork.
+    /// Sin campos, sin códigos, sin datos extraídos del documento.
+    static func documentRequest(for card: PassCard) -> Request {
+        var images: [String: String] = [:]
+        if let icon = PassImageProcessor.defaultIcon(background: card.backgroundHex, foreground: card.foregroundHex,
+                                                     symbol: card.category.symbol) {
+            for (k, v) in PassImageProcessor.renditions(for: icon, slot: .icon) { images[k] = v.base64EncodedString() }
+        }
+        if let data = card.documentImage, let doc = DocumentProcessor.loadOriented(data, maxDimension: 8192) {
+            for (k, v) in PosterComposer.artworkFiles(document: doc, kind: card.documentKind ?? .natural,
+                                                      backgroundHex: card.backgroundHex) {
+                images[k] = v.base64EncodedString()
+            }
+        }
+        var empty: [String: [Request.Field]] = [:]
+        for section in FieldSection.allCases { empty[section.rawValue] = [] }
+        return Request(
+            style: "posterGeneric", transitType: nil, serialNumber: card.serialNumber,
+            organizationName: card.displayTitle, description: card.displayTitle, logoText: nil,
+            backgroundColor: card.backgroundHex, foregroundColor: card.foregroundHex, labelColor: card.labelHex,
+            fields: empty, barcode: nil, relevantDate: nil, expirationDate: nil, locations: [],
+            sharingProhibited: true, images: images)
+    }
 
+    // MARK: Servidor propio (sólo recibe manifest.json, nunca imágenes ni datos)
+
+    private struct ServerIdentity: Decodable { let passTypeIdentifier: String; let teamIdentifier: String }
+
+    private static func request(_ path: String, method: String = "GET", body: Data? = nil) async throws -> Data {
+        guard SignerSettings.isConfigured, let url = URL(string: SignerSettings.baseURL)?.appending(path: path) else {
+            throw SignerError.notConfigured
+        }
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        req.httpMethod = method
+        req.setValue(SignerSettings.apiKey, forHTTPHeaderField: "x-api-key")
+        if let body { req.httpBody = body; req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await URLSession.shared.data(for: req)
         guard let http = response as? HTTPURLResponse else { throw SignerError.server("Sin respuesta del servidor") }
         guard http.statusCode == 200 else {
             let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
             throw SignerError.server(msg ?? "Error del servidor (\(http.statusCode))")
         }
-        do { return (try PKPass(data: data), data) } catch { throw SignerError.invalidPass }
+        return data
+    }
+
+    /// Arma el pase en el iPhone y pide al servidor sólo la firma de manifest.json (huellas SHA-1).
+    static func signRemotely(_ payload: Request) async throws -> Data {
+        let id = try JSONDecoder().decode(ServerIdentity.self, from: try await request("v1/identity"))
+        let prepared = try PKPassBuilder.prepare(payload, passTypeIdentifier: id.passTypeIdentifier,
+                                                 teamIdentifier: id.teamIdentifier, sha1Hex: PassHash.sha1Hex)
+        let body = try JSONSerialization.data(withJSONObject: ["manifest": prepared.manifest.base64EncodedString()])
+        let signature = try await request("v1/sign", method: "POST", body: body)
+        return PKPassBuilder.assemble(prepared, signature: signature)
     }
 
     static func health() async -> Bool {

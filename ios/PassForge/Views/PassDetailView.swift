@@ -53,7 +53,7 @@ struct PassDetailView: View {
             }
             ToolbarItem(placement: .topBarTrailing) { Button("Editar") { editing = true } }
         }
-        .sheet(isPresented: $editing) { EditorView(card: card, isNew: false) }
+        .sheet(isPresented: $editing) { PassEditorSheet(card: card, isNew: false) }
         .sheet(item: Binding(get: { signedPass.map(IdentifiedPass.init) }, set: { if $0 == nil { signedPass = nil } })) { item in
             AddPassSheet(pass: item.pass) { added in
                 if added { card.addedToWalletAt = .now }

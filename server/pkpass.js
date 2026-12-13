@@ -164,4 +164,21 @@ async function createPkpass(req, cfg, certs) {
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
 
-module.exports = { createPkpass, buildPassJson, loadCertificates };
+const MANIFEST_FILE_RE = /^(pass\.json|(icon|logo|strip|thumbnail|background|footer|artwork|primaryLogo)(@[23]x)?\.png)$/;
+
+/** Valida que el manifest sólo contenga huellas SHA-1 de archivos de un pase (nunca contenido). */
+function parseManifest(buf) {
+  let m;
+  try { m = JSON.parse(buf.toString("utf8")); } catch { throw new Error("manifest.json no es JSON válido"); }
+  if (!m || typeof m !== "object" || Array.isArray(m)) throw new Error("manifest.json debe ser un objeto");
+  const entries = Object.entries(m);
+  if (entries.length === 0 || entries.length > 40) throw new Error("manifest.json con número de archivos inválido");
+  for (const [name, hash] of entries) {
+    if (!MANIFEST_FILE_RE.test(name)) throw new Error(`Archivo no permitido en el manifest: ${name}`);
+    if (typeof hash !== "string" || !/^[0-9a-f]{40}$/.test(hash)) throw new Error(`Huella inválida para ${name}`);
+  }
+  if (!m["pass.json"] || !m["icon.png"]) throw new Error("El manifest debe incluir pass.json e icon.png");
+  return m;
+}
+
+module.exports = { createPkpass, buildPassJson, loadCertificates, signManifest, parseManifest };

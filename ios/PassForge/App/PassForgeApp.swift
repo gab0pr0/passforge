@@ -7,6 +7,20 @@ struct PassForgeApp: App {
     @AppStorage("tintHex") private var tintHex = "#0A84FF"
     @Environment(\.scenePhase) private var phase
 
+    init() { Self.keepDataOnThisDevice() }
+
+    /// Las fotos de documentos y la base de datos se quedan sólo en este iPhone:
+    /// se excluyen de la copia de seguridad de iCloud.
+    private static func keepDataOnThisDevice() {
+        for dir in [URL.applicationSupportDirectory, URL.documentsDirectory] {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var url = dir
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? url.setResourceValues(values)
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             ZStack {

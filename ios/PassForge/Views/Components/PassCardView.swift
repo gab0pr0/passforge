@@ -11,6 +11,35 @@ struct PassCardView: View {
     private var bg: Color { Color(hex: card.backgroundHex) }
 
     var body: some View {
+        if card.isDocument { documentPoster } else { standardCard }
+    }
+
+    /// Documento fotografiado: el mismo póster (artwork) que se envía a Wallet.
+    private var documentPoster: some View {
+        ZStack(alignment: .top) {
+            if let d = card.posterPreview, let img = UIImage(data: d) {
+                Image(uiImage: img).resizable().aspectRatio(PosterLayout.width / PosterLayout.height, contentMode: .fit)
+            } else {
+                bg.aspectRatio(PosterLayout.width / PosterLayout.height, contentMode: .fit)
+                    .overlay(Image(systemName: "doc.viewfinder").font(.system(size: 50, weight: .light)).foregroundStyle(fg.opacity(0.7)))
+            }
+            // Sólo en la app (identifica el documento en la biblioteca); va sobre la franja de color, nunca sobre el documento.
+            HStack(spacing: 8) {
+                Image(systemName: card.category.symbol)
+                Text(card.displayTitle).font(.headline).lineLimit(1)
+                Spacer()
+            }
+            .foregroundStyle(fg)
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+        }
+        .frame(maxWidth: .infinity)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.25), radius: compact ? 4 : 14, y: compact ? 2 : 8)
+    }
+
+    private var standardCard: some View {
         VStack(spacing: 0) {
             header
             if !compact {

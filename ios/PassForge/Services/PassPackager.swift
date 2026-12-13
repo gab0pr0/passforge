@@ -43,7 +43,7 @@ enum PassPackageError: LocalizedError {
 // MARK: - pass.json
 
 enum PassJSON {
-    static let styles = ["generic", "storeCard", "eventTicket", "boardingPass", "coupon"]
+    static let styles = ["generic", "storeCard", "eventTicket", "boardingPass", "coupon", "posterGeneric"]
     static let sections = ["headerFields", "primaryFields", "secondaryFields", "auxiliaryFields", "backFields"]
     static let barcodeFormats = ["qr": "PKBarcodeFormatQR", "pdf417": "PKBarcodeFormatPDF417",
                                  "aztec": "PKBarcodeFormatAztec", "code128": "PKBarcodeFormatCode128"]
@@ -84,8 +84,14 @@ enum PassJSON {
             "serialNumber": p.serialNumber,
             "organizationName": p.organizationName,
             "description": p.description,
-            style: body,
         ]
+        if style == "posterGeneric" {
+            // iOS 27+: póster. iOS 26 y anteriores usan el estilo genérico (recomendación de Apple, WWDC26).
+            pass["posterGeneric"] = body
+            pass["generic"] = body
+        } else {
+            pass[style] = body
+        }
         if let t = p.logoText, !t.isEmpty { pass["logoText"] = t }
         if let c = rgb(p.backgroundColor) { pass["backgroundColor"] = c }
         if let c = rgb(p.foregroundColor) { pass["foregroundColor"] = c }
@@ -113,7 +119,7 @@ enum PassJSON {
 // MARK: - Ensamblado del .pkpass
 
 enum PKPassBuilder {
-    static let imageNames = ["icon", "logo", "strip", "thumbnail", "background", "footer"]
+    static let imageNames = ["icon", "logo", "strip", "thumbnail", "background", "footer", "artwork"]
 
     static func isAllowedImageName(_ name: String) -> Bool {
         guard name.hasSuffix(".png") else { return false }
@@ -122,11 +128,24 @@ enum PKPassBuilder {
         return imageNames.contains(base)
     }
 
+    /// Archivos del pase + manifest.json, listos para firmar.
+    struct Prepared {
+        let files: [(String, Data)]
+        let manifest: Data
+    }
+
     /// - Parameters:
     ///   - sha1Hex: hash SHA-1 en hexadecimal (para manifest.json).
     ///   - signManifest: devuelve la firma PKCS#7 (DER) de manifest.json.
     static func build(_ payload: PassPayload, passTypeIdentifier: String, teamIdentifier: String,
                       sha1Hex: (Data) -> String, signManifest: (Data) throws -> Data) throws -> Data {
+        let prepared = try prepare(payload, passTypeIdentifier: passTypeIdentifier, teamIdentifier: teamIdentifier, sha1Hex: sha1Hex)
+        return assemble(prepared, signature: try signManifest(prepared.manifest))
+    }
+
+    /// Paso 1: pass.json, imágenes y manifest.json. Sólo el manifest (huellas SHA-1) necesita firmarse.
+    static func prepare(_ payload: PassPayload, passTypeIdentifier: String, teamIdentifier: String,
+                        sha1Hex: (Data) -> String) throws -> Prepared {
         var files: [(String, Data)] = []
         files.append(("pass.json", try PassJSON.make(payload, passTypeIdentifier: passTypeIdentifier, teamIdentifier: teamIdentifier)))
         for name in payload.images.keys.sorted() where isAllowedImageName(name) {
@@ -141,9 +160,12 @@ enum PKPassBuilder {
         var manifest: [String: String] = [:]
         for (name, data) in files { manifest[name] = sha1Hex(data) }
         let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys])
-        files.append(("manifest.json", manifestData))
-        files.append(("signature", try signManifest(manifestData)))
-        return ZipWriter.archive(files)
+        return Prepared(files: files, manifest: manifestData)
+    }
+
+    /// Paso 2: añade manifest.json y la firma, y empaqueta el .pkpass.
+    static func assemble(_ prepared: Prepared, signature: Data) -> Data {
+        ZipWriter.archive(prepared.files + [("manifest.json", prepared.manifest), ("signature", signature)])
     }
 }
 

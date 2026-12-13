@@ -54,7 +54,7 @@ struct LibraryView: View {
                     editing = template.makeCard()
                 }
             }
-            .sheet(item: $editing) { card in EditorView(card: card, isNew: card.modelContext == nil) }
+            .sheet(item: $editing) { card in PassEditorSheet(card: card, isNew: card.modelContext == nil) }
             .sheet(isPresented: $showSettings, onDismiss: { signingReady = PassSigning.isConfigured }) { SettingsView() }
             .onAppear { signingReady = PassSigning.isConfigured }
             .navigationDestination(item: $selected) { PassDetailView(card: $0) }

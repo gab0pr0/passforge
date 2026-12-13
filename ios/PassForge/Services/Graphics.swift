@@ -89,12 +89,12 @@ enum PassImageProcessor {
 
     /// Icono automático (obligatorio en Wallet) a partir del color y un símbolo.
     static func defaultIcon(background: String, foreground: String, symbol: String) -> Data? {
-        let size = CGSize(width: 87, height: 87)
+        let size = CGSize(width: 114, height: 114)   // 38 pt @3x
         let format = UIGraphicsImageRendererFormat(); format.scale = 1
         return UIGraphicsImageRenderer(size: size, format: format).pngData { ctx in
             UIColor(Color(hex: background)).setFill()
-            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 20).fill()
-            let cfg = UIImage.SymbolConfiguration(pointSize: 44, weight: .semibold)
+            UIBezierPath(rect: CGRect(origin: .zero, size: size)).fill()   // Wallet redondea el icono
+            let cfg = UIImage.SymbolConfiguration(pointSize: 56, weight: .semibold)
             if let sym = UIImage(systemName: symbol, withConfiguration: cfg)?
                 .withTintColor(UIColor(Color(hex: foreground)), renderingMode: .alwaysOriginal) {
                 let r = CGRect(x: (size.width - sym.size.width) / 2, y: (size.height - sym.size.height) / 2,
