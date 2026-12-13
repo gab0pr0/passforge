@@ -62,5 +62,49 @@ case "layout":
     check(PosterLayout.aspect(for: .idCard, detected: 0.64) == 54 / 85.6, "INE vertical reconocida")
     check(PosterLayout.aspect(for: .idCard, detected: 1.0) == 1.0, "proporción muy distinta se respeta")
 
+case "perspective":
+    // Cámara estenopeica sintética: un rectángulo de proporción conocida, inclinado en varios ángulos.
+    typealias P = PerspectiveAspect.Point
+    let (W, H) = (4032.0, 3024.0)
+    let focal = 26 / 43.27 * (W * W + H * H).squareRoot()
+    func project(aspect: Double, pitch: Double, yaw: Double, roll: Double, distance: Double, noise: Double, seed: inout UInt64) -> [P] {
+        func rnd() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 11) / Double(1 << 53) * 2 - 1 }
+        let (a, b, c) = (pitch * .pi / 180, yaw * .pi / 180, roll * .pi / 180)
+        let w = 1.0, h = 1.0 / aspect
+        return [(-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)].map { (X, Y) -> P in
+            // R = Rz(roll) · Rx(pitch) · Ry(yaw)
+            var x = X * cos(b), y = Y, z = -X * sin(b)
+            (y, z) = (y * cos(a) - z * sin(a), y * sin(a) + z * cos(a))
+            (x, y) = (x * cos(c) - y * sin(c), x * sin(c) + y * cos(c))
+            z += distance
+            return P(x: focal * x / z + W / 2 + noise * rnd(), y: focal * y / z + H / 2 + noise * rnd())
+        }
+    }
+    var seed: UInt64 = 42
+    var worstExact = 0.0, worstNoisy = 0.0, worstApparent = 0.0
+    for aspect in [85.6 / 54, 125.0 / 88, 210.0 / 297, 1.0] {
+        for pitch in stride(from: -35.0, through: 35.0, by: 7) {
+            for yaw in stride(from: -25.0, through: 25.0, by: 5) {
+                let roll = (pitch + yaw) / 3, distance = 1.6 + abs(yaw) / 40
+                let q = project(aspect: aspect, pitch: pitch, yaw: yaw, roll: roll, distance: distance, noise: 0, seed: &seed)
+                let e = PerspectiveAspect.estimate(topLeft: q[0], topRight: q[1], bottomRight: q[2], bottomLeft: q[3], imageWidth: W, imageHeight: H)
+                worstExact = max(worstExact, abs(e - aspect) / aspect)
+                worstApparent = max(worstApparent, abs(PerspectiveAspect.edgeAspect(q[0], q[1], q[2], q[3]) - aspect) / aspect)
+                let n = project(aspect: aspect, pitch: pitch, yaw: yaw, roll: roll, distance: distance, noise: 8, seed: &seed)
+                let en = PerspectiveAspect.estimate(topLeft: n[0], topRight: n[1], bottomRight: n[2], bottomLeft: n[3], imageWidth: W, imageHeight: H)
+                worstNoisy = max(worstNoisy, abs(en - aspect) / aspect)
+            }
+        }
+    }
+    print(String(format: "Peor error: sin corregir %.1f%%, corregido %.3f%%, con esquinas ±8 px %.1f%%", worstApparent * 100, worstExact * 100, worstNoisy * 100))
+    check(worstExact < 0.005, "proporción real recuperada en fotos inclinadas hasta 35°")
+    check(worstNoisy < 0.06, "tolera esquinas imprecisas (±8 px)")
+    let flat = project(aspect: 85.6 / 54, pitch: 0, yaw: 0, roll: 12, distance: 2, noise: 0, seed: &seed)
+    let ef = PerspectiveAspect.estimate(topLeft: flat[0], topRight: flat[1], bottomRight: flat[2], bottomLeft: flat[3], imageWidth: W, imageHeight: H)
+    check(abs(ef - 85.6 / 54) < 1e-6, "foto de frente: proporción exacta")
+    let bad = [P(x: 0, y: 0), P(x: 100, y: 100), P(x: 100, y: 0), P(x: 0, y: 100)]
+    let eb = PerspectiveAspect.estimate(topLeft: bad[0], topRight: bad[1], bottomRight: bad[2], bottomLeft: bad[3], imageWidth: W, imageHeight: H)
+    check(eb.isFinite && eb > 0, "esquinas cruzadas no rompen el cálculo")
+
 default: print("modo desconocido"); exit(2)
 }

@@ -5,6 +5,7 @@ W=$(mktemp -d); cd "$W"
 mkdir build && swiftc -O -o build/t /src/ios/PassForge/Services/PassPackager.swift /src/ios/PassForge/Services/DocumentLayout.swift \
   /src/ios/PassForge/Services/CertificateRequest.swift /src/tests/linux/main.swift
 echo "== Medidas del póster"; ./build/t layout
+echo "== Proporción real de una foto en ángulo"; ./build/t perspective
 
 echo "== CSR (solicitud de certificado)"
 openssl genrsa -out user.key 2048 2>/dev/null

@@ -35,12 +35,11 @@ struct Quad: Codable, Equatable {
         self.topLeft = topLeft; self.topRight = topRight; self.bottomRight = bottomRight; self.bottomLeft = bottomLeft
     }
 
-    /// Proporción ancho/alto estimada del documento enderezado, en píxeles de la imagen.
+    /// Proporción ancho/alto real del documento (corrige el achatamiento de una foto en ángulo).
     func aspect(imageWidth w: Double, imageHeight h: Double) -> Double {
-        func d(_ a: CGPoint, _ b: CGPoint) -> Double { hypot((a.x - b.x) * w, (a.y - b.y) * h) }
-        let width = (d(topLeft, topRight) + d(bottomLeft, bottomRight)) / 2
-        let height = (d(topLeft, bottomLeft) + d(topRight, bottomRight)) / 2
-        return height > 0 ? width / height : 1
+        func p(_ c: CGPoint) -> PerspectiveAspect.Point { .init(x: Double(c.x) * w, y: Double(c.y) * h) }
+        return PerspectiveAspect.estimate(topLeft: p(topLeft), topRight: p(topRight), bottomRight: p(bottomRight),
+                                          bottomLeft: p(bottomLeft), imageWidth: w, imageHeight: h)
     }
 }
 
@@ -95,7 +94,7 @@ enum DocumentProcessor {
             f.bottomRight = ci(quad.bottomRight)
             f.bottomLeft = ci(quad.bottomLeft)
             guard let o = f.outputImage else { return nil }
-            output = o
+            output = resized(o, toAspect: quad.aspect(imageWidth: Double(w), imageHeight: Double(h)))
         }
         let turns = ((rotation % 4) + 4) % 4
         if turns != 0 {
@@ -106,6 +105,27 @@ enum DocumentProcessor {
         output = output.transformed(by: CGAffineTransform(translationX: -output.extent.origin.x, y: -output.extent.origin.y))
         return context.createCGImage(output, from: output.extent.integral, format: .RGBA8,
                                      colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+    }
+
+    /// Lado mayor máximo del documento enderezado.
+    static let maxDocumentDimension: CGFloat = 4096
+
+    /// Estira un solo eje (sin perder resolución) para dar a la imagen la proporción indicada.
+    private static func resized(_ image: CIImage, toAspect target: Double) -> CIImage {
+        let e = image.extent
+        guard e.width > 1, e.height > 1, target.isFinite, target > 0 else { return image }
+        let current = Double(e.width / e.height)
+        var sx: CGFloat = target > current ? CGFloat(target / current) : 1
+        var sy: CGFloat = target > current ? 1 : CGFloat(current / target)
+        let longest = max(e.width * sx, e.height * sy)
+        if longest > maxDocumentDimension { sx *= maxDocumentDimension / longest; sy *= maxDocumentDimension / longest }
+        if abs(sx - 1) < 0.002, abs(sy - 1) < 0.002 { return image }
+        let size = CGSize(width: (e.width * sx).rounded(), height: (e.height * sy).rounded())
+        return image
+            .transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y))
+            .clampedToExtent()
+            .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+            .cropped(to: CGRect(origin: .zero, size: size))
     }
 
     static func encode(_ image: CGImage, type: UTType, quality: Double = 0.92) -> Data? {

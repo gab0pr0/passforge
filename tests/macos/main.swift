@@ -34,7 +34,9 @@ case "poster":   // foto.jpg csr.key cert.cer wwdr.pem otra.cer outdir
     print("Foto \(r.source.width)×\(r.source.height) → documento \(r.document.width)×\(r.document.height) (proporción \(String(format: "%.3f", aspect)))")
     print("Esquinas detectadas:", r.quad.points.map { String(format: "(%.3f, %.3f)", $0.x, $0.y) }.joined(separator: " "))
     check(r.detected, "documento detectado automáticamente")
-    check(abs(aspect - 85.6 / 54) / (85.6 / 54) < 0.08, "enderezado con proporción cercana a la real (1.585)")
+    // La foto de prueba es una credencial de 85.6 × 54 mm inclinada ~30° (tests/fixtures/generar_foto.py).
+    check(abs(aspect - 85.6 / 54) / (85.6 / 54) < 0.06, "enderezado con la proporción real de la tarjeta (1.585), no la aparente")
+    check(PosterLayout.aspect(for: .idCard, detected: aspect) == 85.6 / 54, "reconocida como tamaño tarjeta: se muestra en 85.6 × 54 exactos")
     try DocumentProcessor.encode(r.document, type: .png)!.write(to: out.appendingPathComponent("1-documento-recortado.png"))
     // 2. Póster (artwork) en las tres escalas
     let files = PosterComposer.artworkFiles(document: r.document, kind: .idCard, backgroundHex: "#0B3D91")

@@ -23,6 +23,22 @@ PassForge/
 - **Brillo al máximo** al mostrar un código, para que los lectores lo escaneen sin problema.
 - **Actualización de pases**: si editas uno que ya está en Wallet, se reemplaza (mismo número de serie).
 
+## Documentos con foto → Apple Wallet (iOS 27)
+
+Plantillas de documentos: Identificación personal (INE), Licencia, Pasaporte, Credencial de empleado, Credencial de estudiante, Seguro médico y Certificado de vacunación.
+
+1. **Tomar foto** (cámara de documentos de Apple) o **Elegir de la galería**.
+2. La app detecta el documento, lo endereza y quita el fondo. Puedes **ajustar las esquinas** o **girarlo**.
+3. **Agregar a Apple Wallet**.
+
+En Wallet el pase usa el estilo **Poster Generic** (iOS 27). La foto va en `artwork.png` (358 × 448 pt, @1x/@2x/@3x):
+- A todo el ancho y en su proporción real: tarjeta de 85.6 × 54 mm, pasaporte de 125 × 88 mm.
+- Color liso arriba y abajo, fuera de la cabecera y de la franja inferior de Wallet.
+- Sin campos, sin códigos y sin datos extraídos del documento.
+- Incluye el estilo `generic` de respaldo para iOS 26 y anteriores.
+
+**Privacidad:** las fotos se procesan y guardan solo en el iPhone. Los datos de la app se excluyen de la copia de iCloud. Si usas el servidor opcional, solo recibe `manifest.json` (huellas SHA-1), nunca imágenes. Ten en cuenta que, si tienes **Wallet** activado en iCloud, Apple sincroniza tus pases con tus otros dispositivos.
+
 ## Límites de Apple (aplican a cualquier app)
 
 | Quiero agregar… | ¿Se puede? |
@@ -40,16 +56,18 @@ Descarga `PassForge.ipa` desde la sección **Releases** del repositorio. Viene *
 
 Cada `git push` a `main` vuelve a compilar la app en un Mac de GitHub Actions (`.github/workflows/build-ipa.yml`) y publica un release nuevo.
 
-### 2. Certificado de pases (una sola vez)
+### 2. Certificado de pases (una sola vez, sin Mac)
 
-Apple solo acepta en Wallet los pases firmados con un certificado **Pass Type ID**. Es distinto del certificado con el que firmas la app.
+Apple solo acepta en Wallet los pases firmados con un certificado **Pass Type ID** de tu propia cuenta de Apple Developer (99 USD al año). Es distinto del certificado con el que se instala la app.
 
-1. En el **Apple Developer Program**, ve a *Certificates, IDs & Profiles → Identifiers → +* y crea un **Pass Type ID** (ej. `pass.com.tunombre.passforge`).
-2. Dentro de ese Pass Type ID, crea un **certificado**: sube un CSR generado con *Acceso a Llaveros → Asistente de certificados*.
-3. Descárgalo, ábrelo en Llavero y exporta **certificado + clave privada** como `.p12` con contraseña.
-4. Pásalo al iPhone (AirDrop o Archivos). En PassForge: **Ajustes → Firma de pases → Importar certificado (.p12)**.
+En PassForge: **Ajustes → Firma de pases → No tengo Mac**. La app te guía:
+1. Inscríbete en el Apple Developer Program (developer.apple.com/programs/enroll o la app "Apple Developer").
+2. Crea un **Pass Type ID** (*Identifiers → + → Pass Type IDs*).
+3. **Crear solicitud (CSR)**: la clave privada se crea en el Llavero del iPhone y nunca sale de él. Guarda el archivo en "Archivos".
+4. En tu Pass Type ID: *Create Certificate* → sube la CSR → *Download* (`pass.cer`).
+5. **Importar certificado (.cer)**.
 
-La app detecta sola tu Pass Type ID y tu Team ID, valida el certificado y lo guarda cifrado en el Llavero del iPhone. **La firma se hace en el iPhone, sin servidor.**
+¿Tienes Mac? También puedes exportar un `.p12` desde Llavero e importarlo.
 
 ### 3. Uso
 
@@ -64,19 +82,23 @@ cd ios && xcodegen && open PassForge.xcodeproj
 
 ### Servidor de firma (opcional)
 
-Si prefieres que la clave no esté en el iPhone, en **Ajustes → Firma de pases → Servidor propio** puedes usar `server/`:
+No hace falta. Si aun así prefieres que la clave no esté en el iPhone, en **Ajustes → Firma de pases → Servidor propio** usa `server/`. **Solo recibe `manifest.json`**: rechaza cualquier petición de más de 16 KB, exige `API_KEY` (32+ caracteres) y limita las peticiones por IP. Ponlo detrás de HTTPS.
 
 ```bash
 cd server && npm install
-cp .env.example .env      # PASS_TYPE_ID, TEAM_ID, P12_PASSWORD, API_KEY
-npm start
+cp .env.example .env      # PASS_TYPE_ID, TEAM_ID, P12_PASSWORD, API_KEY=$(openssl rand -hex 32)
+npm start                 # GET /v1/identity, POST /v1/sign {manifest}
 ```
 
 ## Pruebas
 
 - `tests/linux/run.sh`: genera el pase, lo firma (PKCS#7) y lo empaqueta con `PassPackager.swift`; verifica manifest, firma y ZIP con OpenSSL. Se ejecuta en Docker: `docker run --rm -v $PWD:/src:ro swift:6.0-noble bash /src/tests/linux/run.sh`.
-- `tests/macos/run.sh`: hace lo mismo con el framework **Security** real (importa el `.p12`, firma y verifica). Corre en CI antes de compilar la app.
+- `tests/macos/run.sh`: usa los frameworks reales de Apple: importa el `.p12`, crea la clave y la CSR, empareja el `.cer`, recorta la foto ficticia `tests/fixtures/documento-prueba.jpg` con Vision, compone el póster y firma el pase. Corre en CI antes de compilar la app; las imágenes resultantes se publican en cada release.
 
 ## API del servidor
 
-`POST /v1/passes` (header `x-api-key`) recibe el diseño en JSON y devuelve `application/vnd.apple.pkpass`. `GET /health` sirve para comprobar que está activo. Las imágenes solo se aceptan en PNG, hasta 2 MB cada una y con nombres de una lista permitida.
+Todas las rutas (salvo `/health`) exigen el header `x-api-key`.
+
+- `GET /v1/identity` → `{passTypeIdentifier, teamIdentifier}`.
+- `POST /v1/sign` con `{"manifest": "<manifest.json en base64>"}` → firma PKCS#7 (`application/pkcs7-signature`). El manifest solo puede contener nombres de archivo de un pase y huellas SHA-1.
+- `GET /health` comprueba que el servidor está activo.

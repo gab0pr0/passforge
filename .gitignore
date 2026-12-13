@@ -9,3 +9,4 @@ ios/PassForge/Resources/
 *.ipa
 .DS_Store
 test-output/
+__pycache__/
